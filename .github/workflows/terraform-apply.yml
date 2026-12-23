@@ -1,47 +1,64 @@
+# The name of the workflow as it will appear in the GitHub Actions UI
 name: Deploy Infrastructure with Terraform 
 
+# Defines the events that trigger the workflow to run. In this case, it triggers on pushes to the main branch and manual workflow dispatches.
 on:
+  #Run the workflow when code is pushed to the main branch
   push:
     branches:
       - main
+  #Manually trigger the workflow from the GitHub Actions UI
   workflow_dispatch:
 
+#What Github Actions allowed to do in the repository. In this case, it allows read access to the repository contents.
 permissions:
+  #Actions can read the repository contents, which is necessary for checking out the code and accessing any files needed for the workflow.
   contents: read
 
+#What the workflow will do when it is triggered. It defines a series of jobs that will be executed in sequence or in parallel. Each job can have multiple steps, which are individual tasks that make up the job.
 jobs:
+  #The first job in the workflow is named "plan" and is responsible for generating a Terraform plan. It runs on an Ubuntu 24.04 environment and consists of several steps:
   plan:
+  #An easy to unnderstand name and the OS that our runner will use to execute the job. In this case, it uses Ubuntu 24.04.
     name: Terraform Plan
     runs-on: ubuntu-24.04
-
+    # The commands/ actions that will be executed in the job. Each step can run a command, use an action, or perform other tasks.
     steps:
+      # First Step: Clone the code from the repository to the runner's workspace. This is necessary to access the Terraform configuration files and any other relevant files needed for the workflow.
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Second Step: Set our AWS Credenials so terraforom can be authenticated to deploy our infrastructure. This step uses the aws-actions/configure-aws-credentials action to configure the AWS credentials needed for Terraform to interact with AWS services. The AWS access key ID and secret access key are retrieved from GitHub Secrets, ensuring that sensitive information is not exposed in the workflow file.
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v6.3.3
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-1
-
+      
+      # ThirdStep: Install Terraform on the runner. This step uses the hashicorp/setup-terraform action to install the latest version of Terraform, ensuring that the workflow has the necessary tools to execute Terraform commands.
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: latest
 
+      # Check terraform formatting to ensure that the code adheres to the standard formatting conventions. This step runs the terraform fmt command with the -check and -recursive flags, which checks the formatting of all Terraform files in the repository and reports any issues without making changes.
       - name: Terraform Format Check
         run: terraform fmt -check -recursive
 
+      # Initialize terraform, which sets up the necessary backend and provider configurations. This step runs the terraform init command with the -input=false flag to prevent interactive prompts during initialization.
       - name: Terraform Init
         run: terraform init -input=false
 
+      # Validate .tf files to ensure that the Terraform configuration is syntactically correct and adheres to best practices. This step runs the terraform validate command, which checks the configuration files for errors and provides feedback if any issues are found.
       - name: Terraform Validate
         run: terraform validate
 
+      # Generate execution plan and save as a file called "tfplan". This step runs the terraform plan command with the -input=false, -no-color, and -out=tfplan flags. The -input=false flag prevents interactive prompts, the -no-color flag disables colored output for better readability in logs, and the -out=tfplan flag specifies that the execution plan should be saved to a file named tfplan.
       - name: Terraform Plan
         run: terraform plan -input=false -no-color -out=tfplan
 
+      # Save artifacts to github so the next runner/job can use them. This step uses the actions/upload-artifact action to upload the generated Terraform plan (tfplan) and the .terraform.lock.hcl file as artifacts. The retention-days parameter is set to 1, meaning that the artifacts will be retained for one day before being automatically deleted.
       - name: Upload Plan
         uses: actions/upload-artifact@v7
         with:
@@ -51,9 +68,12 @@ jobs:
             .terraform.lock.hcl
           retention-days: 1
 
+  ############## Idealy Actions make a PR for manual approval before applying the plan. However, this is not implemented in this workflow. The next job will automatically apply the plan generated in the previous job without requiring manual approval. This can be a potential risk if the plan contains unintended changes, so it's important to review the plan carefully before merging any changes to the main branch. ##############
+  # The next job is to Deploy Infrastructure with Terraform Apply
   apply:
     name: Terraform Apply
     runs-on: ubuntu-24.04
+    # Don't run this job in parrallel with the plan job. It will only run after the plan job has completed successfully. This ensures that the Terraform plan is generated and validated before attempting to apply any changes to the infrastructure.
     needs: plan
 
     steps:
@@ -72,6 +92,7 @@ jobs:
         with:
           terraform_version: latest
 
+      # Download the artifacts generated in the previous job. This step uses the actions/download-artifact action to download the Terraform plan (tfplan) and the .terraform.lock.hcl file that were uploaded as artifacts in the plan job. The downloaded files will be placed in the current working directory (.) of the runner.
       - name: Download Plan
         uses: actions/download-artifact@v7
         with:
@@ -81,5 +102,6 @@ jobs:
       - name: Terraform Init
         run: terraform init -input=false
 
+      # Deploy infrastructure with previous made execution plan. This step runs the terraform apply command with the -input=false and -no-color flags, along with the tfplan file generated in the previous job. The -input=false flag prevents interactive prompts during the apply process, and the -no-color flag disables colored output for better readability in logs. The tfplan file contains the execution plan that was generated earlier, ensuring that only the intended changes are applied to the infrastructure.
       - name: Terraform Apply
         run: terraform apply -input=false -no-color tfplan

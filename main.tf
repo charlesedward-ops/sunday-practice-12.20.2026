@@ -8,10 +8,11 @@ terraform {
     }
   }
 
+# Edit the "bucket =" and "region =" values to match your S3 bucket and region. The "key =" value specifies the
   backend "s3" {
     bucket       = "terraform-state-aaronmcd"
     key          = "actions/state"
-    region       = "us-east-2"
+    region       = "us-east-1"
     use_lockfile = true
     encrypt      = true
   }
